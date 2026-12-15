@@ -1,3 +1,4 @@
+-- Adapted from DoesItDie v0.13.0 by Joe Greive. See LICENSE.
 -- DoesItDie
 -- Tracks your DoTs on the target and shows the damage they still have to deal as a marker on its health
 -- bar (if the health ends inside the marker, the DoTs will kill it), plus a kill icon on the portrait (skull, X,
@@ -165,7 +166,7 @@ local SCHOOL_MASKS = {
     Frostfire = 4 + 16, -- Forever's Frostfire Bolt: combined schools report as the OR of their masks
 }
 
--- User options (edited in the options panel, saved in DoesItDieDB).
+-- User options (edited in the options panel, saved in ImmersionDoTsDB).
 local DEFAULTS = {
     -- Skull
     showSkull = true,
@@ -293,7 +294,7 @@ local warnedSecretGuid = false
 local T = ns.locale.T -- the addon's text in the window language (Locale.lua)
 
 local function print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cffff6666DoesItDie|r " .. msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cffff6666Immersion Death Tracker|r " .. msg)
 end
 
 -- Always recorded to SavedVariables (db.log) for diagnosing accuracy; echoed to chat with /did debug.
@@ -2473,7 +2474,6 @@ function ns.learnedTickList()
                     entry.tooltipPerTick = total / entry.ticks
                 end
             end
-            entry.color = entry.school and ns.display.schoolColors[entry.school]
             table.insert(list, entry)
         end
     end
@@ -2563,8 +2563,8 @@ frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 frame:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= ADDON_NAME then return end
-        DoesItDieDB = DoesItDieDB or {}
-        db = DoesItDieDB
+        ImmersionDoTsDB = ImmersionDoTsDB or {}
+        db = ImmersionDoTsDB
         if db.version ~= DB_VERSION then
             db.ticks, db.intervals, db.version = nil, nil, DB_VERSION
         end
@@ -2574,34 +2574,26 @@ frame:SetScript("OnEvent", function(self, event, ...)
         db.log = db.log or {}
         applyDefaults()
         ns.db = db
-        ns.display.setDb(db)
         trace("===== session start =====")
         local added = ns.locale.addClientNames(NAME_TABLES, function(spellID)
             local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
             if name and not isSecret(name) and type(name) == "string" then return name end
         end)
         if #added > 0 then trace("NAMES from this client: " .. table.concat(added, ", ")) end
-        local ok, err = pcall(ns.registerOptions)
-        if not ok then
-            trace("Options panel registration failed: " .. tostring(err))
-            print(T("Couldn't create the options panel; slash commands still work (/did help)."))
-        end
-        if not ns.display.attach() then print(T("Target portrait not found; kill icon shown beside the target frame.")) end
         self:UnregisterEvent("ADDON_LOADED")
 
     elseif not db then
         return
 
     elseif event == "PLAYER_ENTERING_WORLD" then
-        ns.display.attach()
+        ns.refresh()
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         dotsByTarget.target = nil -- only used when the target's GUID is secret
         ampsByTarget.target = nil
         resetComboCount() -- combo points belong to the target they were built on
         dropCastInProgress("target changed")
-        ns.display.forgetTracedDamage()
-        ns.display.attach() -- custom frames may only exist (or be rebuilt) by now
+        ns.clearPreview()
         trace("TARGET changed to " .. (unitKey("target") or "none"))
         ns.refresh()
 
@@ -2635,10 +2627,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, castGUID, spellID = ...
         onCastSucceeded(castGUID, spellID)
-        local appliedTo, waiting = onPlayerCast(spellID, castGUID)
+        onPlayerCast(spellID, castGUID)
         ns.refresh()
-        -- A DoT waiting for its first tick isn't drawn yet; it flashes when that tick lands instead.
-        if appliedTo and not waiting and appliedTo == unitKey("target") then ns.playFlash() end
 
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
         -- A plate token goes to the next mob that gets a plate: DoTs keyed by it belonged to the old one.
@@ -2661,7 +2651,6 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local revealed = onUnitCombat(...)
         if revealed and revealed == unitKey("target") then
             ns.refresh()
-            ns.playFlash()
         end
     end
 end)
@@ -2758,7 +2747,6 @@ do
     local driver = CreateFrame("Frame")
     local sinceUpdate = 0
     driver:SetScript("OnUpdate", function(_, elapsed)
-        if db then ns.display.animate(elapsed) end
         sinceUpdate = sinceUpdate + elapsed
         if sinceUpdate < UPDATE_INTERVAL or not db then return end
         sinceUpdate = 0
@@ -2843,56 +2831,3 @@ meterFrame:SetScript("OnEvent", function()
     C_Timer.After(METER_RETRY_SECONDS, function() learnAfterCombat(counted, METER_TRIES) end)
 end)
 
----------------------------------------------------------------------------
--- Slash commands
----------------------------------------------------------------------------
-
-SLASH_DOESITDIE1 = "/did"
-SLASH_DOESITDIE2 = "/doesitdie"
-SlashCmdList.DOESITDIE = function(msg)
-    ns.wake(6) -- tests (/did skull, exec, plates, procs test) run 5 s
-    local cmd = strlower(strtrim(msg or ""))
-    local procsArg = cmd:match("^procs%s*(.*)$")
-    if procsArg and ns.procs then
-        ns.procs.command(procsArg)
-    elseif cmd == "" or cmd == "options" or cmd == "config" then
-        ns.openOptions()
-    elseif cmd == "line" then
-        db.showMarkers = not db.showMarkers
-        if db.showMarkers and not ns.display.hasHealthBar() then
-            print(T("Target frame health bar not found; health bar markers unavailable."))
-        else
-            print(db.showMarkers and T("Health bar markers ON.") or T("Health bar markers OFF."))
-        end
-    elseif cmd == "plates" then
-        ns.probeNameplates()
-    elseif cmd == "exec" then
-        ns.executeCommand()
-    elseif cmd == "skull" then
-        ns.display.testSkull(5)
-        print(T("Kill icon test for 5 seconds: one icon ON the portrait (the real one) and one ABOVE it (plain test)."))
-    elseif cmd == "debug" then
-        db.debug = not db.debug
-        print(db.debug and T("Debug ON.") or T("Debug OFF."))
-    elseif cmd == "reset" then
-        ns.resetLearnedTicks()
-    elseif cmd == "ticks" then
-        ns.toggleTickViewer()
-    elseif cmd == "party" then
-        if ns.party then ns.party.status() end
-    else
-        for _, line in ipairs({
-            "The kill icon on the target's portrait means your DoTs will kill it.",
-            "/did - open the options window",
-            "/did line - toggle health bar markers on/off",
-            "/did skull - show the kill icon for 5 seconds to check its position",
-            "/did plates - check what the addon can reach on visible nameplates (logged)",
-            "/did exec - show the execute icon for 5 seconds and what its hit is estimated at",
-            "/did debug - toggle echoing the trace log (casts, ticks, estimates) to chat",
-            "/did ticks - show learned tick sizes",
-            "/did reset - forget learned tick sizes",
-            "/did party - party DoTs: who's sharing and whether their DoTs match your target (logged)",
-            "/did procs - procs and poisons: what's drawn (/did procs test draws one of your own DoTs that way)",
-        }) do print(T(line)) end
-    end
-end

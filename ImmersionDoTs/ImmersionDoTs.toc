@@ -1,0 +1,18 @@
+## Interface: 16001, 16002, 16003, 16100, 16101, 16200
+## Title: Immersion Death Tracker
+## Notes: DoT and energy-aware finisher damage estimates on Improved Forever: Immersion's target header.
+## Version: 0.2.4
+## Dependencies: ImprovedForever_Immersion
+## SavedVariables: ImmersionDoTsDB
+
+Locale.lua
+Locale_deDE.lua
+Locale_esES.lua
+Locale_frFR.lua
+Locale_koKR.lua
+Locale_ptBR.lua
+Locale_ruRU.lua
+Locale_zhCN.lua
+Tracking.lua
+Finishers.lua
+TargetHeader.lua
